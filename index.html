@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Find and compare plumbing and HVAC companies serving the Charleston, South Carolina area.">
+  <title>Charleston Home Services | Plumbing & HVAC Directory</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></a>
+    <nav><a href="#directory">Find a Pro</a><a href="#how-ranked">How rankings work</a><a href="#contact">Contact</a></nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-content">
+        <div class="eyebrow"><span></span> THE LOWCOUNTRY SERVICE DIRECTORY</div>
+        <h1>Find a home service pro.<br><em>Make a confident choice.</em></h1>
+        <p>Compare plumbing and HVAC companies serving the Charleston area using customer ratings and review history.</p>
+        <a class="hero-button" href="#directory">Explore the directory <span>↓</span></a>
+      </div>
+      <div class="hero-stat"><strong id="hero-count">74</strong><span>local listings<br>in this directory</span></div>
+    </section>
+
+    <section class="directory-section" id="directory">
+      <div class="section-heading">
+        <div><div class="eyebrow dark">LOCAL COMPANIES, SIDE BY SIDE</div><h2>Find your service pro</h2></div>
+        <div class="sort-wrap"><label for="sort">Sort by</label><select id="sort"><option value="score">Overall score</option><option value="rating">Google rating</option><option value="reviews">Review count</option><option value="name">Company name</option></select></div>
+      </div>
+
+      <div class="filters">
+        <label class="search-box"><span>⌕</span><input id="search" type="search" placeholder="Search company, location, or phone..."></label>
+        <select id="service-filter" aria-label="Filter by service"><option value="all">All services</option><option value="Plumbing">Plumbing</option><option value="HVAC">HVAC</option><option value="Plumbing & HVAC">Plumbing & HVAC</option></select>
+        <select id="area-filter" aria-label="Filter by area">
+          <option value="all">All areas</option><option>Charleston</option><option>North Charleston</option><option>Mount Pleasant</option><option>James Island</option><option>Johns Island</option><option>Kiawah Island</option><option>Summerville</option>
+        </select>
+      </div>
+      <div class="results-line"><span id="result-count">Showing 74 companies</span><span>Ranked using the directory scoring model</span></div>
+      <div id="company-list" class="company-list" aria-live="polite"></div>
+      <div id="empty-state" class="empty-state" hidden>No companies match those filters. Try a different search.</div>
+      <p class="data-note">Listings and Google rating/review figures are based on a research snapshot dated December 7, 2026. Details can change; confirm information directly with the business before making a decision.</p>
+    </section>
+
+    <section class="method-section" id="how-ranked">
+      <div class="method-copy">
+        <div class="eyebrow">OUR RANKING METHOD</div>
+        <h2>More than just a star rating.</h2>
+        <p>Our directory score balances customer satisfaction with the volume of customer feedback. Ratings carry the greatest weight, while review count adds context about how much feedback a business has received.</p>
+      </div>
+      <div class="weights">
+        <div class="weight-row"><div><b>Google rating</b><span>63% of the score</span></div><strong>63%</strong></div>
+        <div class="weight-track"><i style="width:63%"></i></div>
+        <div class="weight-row"><div><b>Google review count</b><span>37% of the score</span></div><strong>37%</strong></div>
+        <div class="weight-track blue"><i style="width:37%"></i></div>
+        <p class="formula">Score = (normalized rating × 0.63) + (normalized review volume × 0.37)</p>
+        <p class="fine-print">Review volume is normalized logarithmically so a very large review count does not dominate the score. Scores are comparative directory calculations, not Google ratings or endorsements. Listings missing either metric are shown as unranked.</p>
+      </div>
+    </section>
+
+    <section class="contact-section" id="contact">
+      <div class="contact-copy">
+        <div class="eyebrow dark">GET IN TOUCH</div>
+        <h2>Need to contact me?</h2>
+        <p>Questions about the directory or a listing? Please get in touch using the number here.</p>
+      </div>
+      <a class="contact-button" href="tel:+18436481785"><span>Call or contact</span><strong>(843) 648-1785</strong></a>
+    </section>
+  </main>
+
+  <footer><div class="brand"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></div><p>Independent local business directory · Charleston, South Carolina · Contact: <a class="footer-phone" href="tel:+18436481785">(843) 648-1785</a></p><small>Business details are provided for informational purposes. Verify licensing, insurance, service availability, pricing, and current reviews directly with each provider.</small></footer>
+  <script src="app.js"></script>
+</body>
+</html>
