@@ -1,0 +1,674 @@
+#!/usr/bin/env python3
+"""
+Charleston Home Services - page builder
+=======================================
+
+Reads businesses.json and writes the static pages that Google can index:
+
+  /best-hvac-companies-<city>-sc/      one page per service + city
+  /best-plumbers-<city>-sc/
+  /rankings/                           hub page linking to every ranking
+  /how-we-rank/                        methodology
+  /about/   /contact/
+  /sitemap.xml  /robots.txt  /404.html
+
+It also refreshes three marked blocks inside index.html (the <head> SEO tags,
+the "Rankings by city" section, and the footer), so the homepage always links
+to whatever pages exist.
+
+USAGE (needs Python 3.8+, no extra packages):
+
+    python build.py                              # build with no domain set yet
+    python build.py https://www.yourdomain.com   # build WITH your real domain
+
+Run it again any time you change businesses.json or the settings below.
+When you give it your domain it also writes sitemap.xml and canonical tags.
+"""
+
+import datetime
+import html
+import json
+import math
+import re
+import shutil
+import sys
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+# =====================================================================
+# SETTINGS - edit these, then run:  python build.py
+# =====================================================================
+SITE_NAME = "Charleston Home Services"
+SITE_URL = ""                      # e.g. "https://www.yourdomain.com" (no trailing slash)
+PHONE_DISPLAY = "(843) 648-1785"
+PHONE_TEL = "+18436481785"
+DATA_SNAPSHOT = "2026-12-07"       # date your ratings/review counts were collected (YYYY-MM-DD)
+MIN_COMPANIES = 4                  # a city+service page is only built if it has at least this many RANKED companies
+TOP_N = 10                         # how many companies get a detailed card on each ranking page
+WEIGHT_RATING = 0.63               # must match app.js
+WEIGHT_REVIEWS = 0.37              # must match app.js
+# Your personal "local" story. Edit it here and run `python build.py` to update the homepage,
+# every ranking page, and the About page at once.
+LOCAL_BIO = ("I was born and raised in West Ashley, and I still live here. I have lived in many parts of "
+             "Charleston, and over the years I have used plumbing and HVAC services in quite a few of them.")
+LOCAL_PITCH = ("A star rating can only tell you so much. I am a local, not a national review site, and I built "
+               "this directory for people choosing a plumber or HVAC company in the neighborhoods I know.")
+FORMULA_NOTE = "The rankings themselves come from a scoring formula that is applied the same way to every company."
+UPDATE_NOTE = ("Ratings and review counts change over time. We refresh the data periodically, "
+               "and every ranking page shows the date of its latest data snapshot.")
+
+# Cities that get pages (must match the names in the "areas" field of businesses.json)
+AREAS = ["Charleston", "North Charleston", "Mount Pleasant", "Summerville",
+         "Johns Island", "James Island", "Kiawah Island"]
+
+SERVICES = [
+    {"key": "hvac", "match": "HVAC", "slug": "best-hvac-companies",
+     "heading": "HVAC Companies", "plural": "HVAC companies", "noun": "HVAC contractor"},
+    {"key": "plumbing", "match": "Plumbing", "slug": "best-plumbers",
+     "heading": "Plumbers", "plural": "plumbing companies", "noun": "plumber"},
+]
+
+# =====================================================================
+# Helpers
+# =====================================================================
+if len(sys.argv) > 1 and sys.argv[1].startswith("http"):
+    SITE_URL = sys.argv[1].rstrip("/")
+SITE_URL = SITE_URL.rstrip("/")
+
+SNAP = datetime.date.fromisoformat(DATA_SNAPSHOT)
+YEAR = SNAP.year
+SNAP_LONG = f"{SNAP:%B} {SNAP.day}, {SNAP.year}"
+SNAP_MONTH = f"{SNAP:%B} {SNAP.year}"
+PCT_RATING = round(WEIGHT_RATING * 100)
+PCT_REVIEWS = round(WEIGHT_REVIEWS * 100)
+
+
+def esc(value):
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def slugify(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def tel(phone):
+    return re.sub(r"[^\d+]", "", phone or "")
+
+
+def write(url_path, content):
+    """url_path like '/rankings/' -> ROOT/rankings/index.html"""
+    target = ROOT / url_path.strip("/") / "index.html" if url_path != "/" else ROOT / "index.html"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def trim(text, limit):
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "."
+
+
+# =====================================================================
+# Data + scoring (identical formula to app.js)
+# =====================================================================
+data = json.loads((ROOT / "businesses.json").read_text(encoding="utf-8"))
+MAX_REVIEWS = max([b["reviewCount"] for b in data if b.get("reviewCount") is not None] + [1])
+
+
+def score_of(rating, reviews):
+    if rating is None or reviews is None:
+        return None
+    rating_score = rating / 5 * 100
+    review_score = math.log1p(reviews) / math.log1p(MAX_REVIEWS) * 100
+    return rating_score * WEIGHT_RATING + review_score * WEIGHT_REVIEWS
+
+
+for b in data:
+    b["_score"] = score_of(b.get("rating"), b.get("reviewCount"))
+
+
+def sort_key(b):
+    return (-b["_score"], -b["reviewCount"], b["company"])
+
+
+# =====================================================================
+# Build the list of ranking pages
+# =====================================================================
+guides, skipped = [], []
+for svc in SERVICES:
+    for area in AREAS:
+        members = [b for b in data if svc["match"] in b["serviceType"] and area in b.get("areas", [])]
+        ranked = sorted([b for b in members if b["_score"] is not None], key=sort_key)
+        unranked = [b for b in members if b["_score"] is None]
+        if len(ranked) < MIN_COMPANIES:
+            skipped.append((svc["heading"], area, len(ranked)))
+            continue
+        slug = f"{svc['slug']}-{slugify(area)}-sc"
+        guides.append({
+            "svc": svc, "area": area, "slug": slug, "path": f"/{slug}/",
+            "title": f"Best {svc['heading']} in {area}, SC ({YEAR})",
+            "ranked": ranked, "unranked": unranked,
+        })
+
+# =====================================================================
+# Shared page pieces
+# =====================================================================
+FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n'
+         '  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
+         '  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800'
+         '&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">')
+
+HEADER = ('<header class="site-header">\n'
+          '    <a class="brand" href="/"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></a>\n'
+          '    <nav><a class="nav-extra" href="/#directory">Find a Pro</a><a href="/rankings/">Rankings</a>'
+          '<a class="nav-extra" href="/how-we-rank/">How we rank</a><a href="/contact/">Contact</a></nav>\n'
+          '  </header>')
+
+CONTACT_SECTION = f'''<section class="contact-section narrow" id="contact">
+      <div class="contact-copy">
+        <div class="eyebrow dark">GET IN TOUCH</div>
+        <h2>Need to contact me?</h2>
+        <p>Questions about the directory or a listing? Please get in touch using the number here.</p>
+      </div>
+      <a class="contact-button" href="tel:{PHONE_TEL}"><span>Call or contact</span><strong>{PHONE_DISPLAY}</strong></a>
+    </section>'''
+
+
+def footer_html():
+    guide_links = "".join(f'<a href="{g["path"]}">{esc(g["title"].replace(f" ({YEAR})", ""))}</a>' for g in guides)
+    return f'''<footer>
+    <div class="brand"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></div>
+    <div class="footer-links"><a href="/rankings/">Rankings</a><a href="/how-we-rank/">How we rank</a><a href="/about/">About</a><a href="/contact/">Contact</a></div>
+    <div class="footer-label">TOP RANKINGS</div>
+    <div class="footer-links guides">{guide_links}</div>
+    <p>Independent local business directory · Charleston, South Carolina · Contact: <a class="footer-phone" href="tel:{PHONE_TEL}">{PHONE_DISPLAY}</a></p>
+    <small>Business details are provided for informational purposes. Verify licensing, insurance, service availability, pricing, and current reviews directly with each provider.</small>
+  </footer>'''
+
+
+def seo_tags(title, desc, path):
+    tags = [f'<meta property="og:title" content="{esc(title)}">',
+            f'<meta property="og:description" content="{esc(desc)}">',
+            '<meta property="og:type" content="website">',
+            f'<meta property="og:site_name" content="{esc(SITE_NAME)}">']
+    if SITE_URL:
+        tags.insert(0, f'<link rel="canonical" href="{esc(SITE_URL + path)}">')
+        tags.append(f'<meta property="og:url" content="{esc(SITE_URL + path)}">')
+    return "\n  ".join(tags)
+
+
+def jsonld_script(obj):
+    text = json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+    return f'<script type="application/ld+json">{text}</script>'
+
+
+def page(title, desc, path, body, jsonld=None):
+    ld = "\n  " + jsonld_script(jsonld) if jsonld else ""
+    return f'''<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{esc(title)}</title>
+  <meta name="description" content="{esc(desc)}">
+  {seo_tags(title, desc, path)}
+  {FONTS}
+  <link rel="stylesheet" href="/styles.css">{ld}
+</head>
+<body>
+  {HEADER}
+
+  <main>
+{body}
+  </main>
+
+  {footer_html()}
+</body>
+</html>
+'''
+
+
+def hero(title, intro, crumbs, meta=""):
+    items = "".join(f'<li><a href="{u}">{esc(t)}</a></li>' for t, u in crumbs[:-1])
+    items += f'<li aria-current="page">{esc(crumbs[-1][0])}</li>'
+    meta_html = f'\n      <div class="page-meta">{meta}</div>' if meta else ""
+    return f'''    <section class="page-hero">
+      <div class="page-hero-inner">
+        <ol class="breadcrumbs">{items}</ol>
+        <h1>{esc(title)}</h1>
+        <p>{intro}</p>{meta_html}
+      </div>
+    </section>'''
+
+
+def local_note():
+    return (f'<aside class="local-note"><p><b>A note from a local.</b> {esc(LOCAL_BIO)} {esc(FORMULA_NOTE)} '
+            f'<a href="/about/">More about this site</a>.</p></aside>')
+
+
+def local_section():
+    return f'''    <section class="local-section" id="local">
+      <div>
+        <div class="eyebrow dark">A LOCAL'S DIRECTORY</div>
+        <h2>Local, not a national review site.</h2>
+      </div>
+      <div>
+        <p>{esc(LOCAL_BIO)}</p>
+        <p>{esc(LOCAL_PITCH)}</p>
+        <p class="fine">{esc(FORMULA_NOTE)} <a href="/how-we-rank/">See how we rank</a> or <a href="/about/">read more about this site</a>.</p>
+      </div>
+    </section>'''
+
+
+# =====================================================================
+# Ranking page content
+# =====================================================================
+def why_text(b, rank, above):
+    """Plain-English reason for the position, built only from the numbers."""
+    r, rv, sc = b["rating"], b["reviewCount"], b["_score"]
+    if r >= 4.9:
+        rating_phrase = f"an exceptional {r:.1f}-star rating"
+    elif r >= 4.7:
+        rating_phrase = f"a strong {r:.1f}-star rating"
+    elif r >= 4.5:
+        rating_phrase = f"a solid {r:.1f}-star rating"
+    else:
+        rating_phrase = f"a {r:.1f}-star rating"
+    if rv >= 1000:
+        volume = "a very deep review history"
+    elif rv >= 300:
+        volume = "a deep review history"
+    elif rv >= 100:
+        volume = "a healthy number of reviews"
+    elif rv >= 30:
+        volume = "a moderate number of reviews"
+    else:
+        volume = "a small review base"
+    text = f"{rating_phrase[0].upper()}{rating_phrase[1:]} across {rv:,} Google reviews ({volume})."
+    if above is None:
+        text += f" That combination earns the highest directory score on this list ({sc:.1f})."
+    else:
+        ar, arv, an = above["rating"], above["reviewCount"], above["company"]
+        if r > ar and rv < arv:
+            text += (f" It has a higher Google rating than {an} ({r:.1f} vs {ar:.1f}) but fewer reviews "
+                     f"({rv:,} vs {arv:,}), which keeps it one spot lower.")
+        elif r < ar and rv > arv:
+            text += (f" It has more reviews than {an} ({rv:,} vs {arv:,}) but a lower Google rating "
+                     f"({r:.1f} vs {ar:.1f}), which keeps it one spot lower.")
+        elif r < ar and rv < arv:
+            text += (f" It trails {an} on both rating ({r:.1f} vs {ar:.1f}) and review volume "
+                     f"({rv:,} vs {arv:,}).")
+        elif r == ar and rv < arv:
+            text += f" It matches {an}'s {ar:.1f} rating but has fewer reviews ({rv:,} vs {arv:,})."
+        else:
+            text += f" It scores {above['_score'] - sc:.1f} points behind {an}."
+    if rv < 30:
+        text += " A smaller review base limits how much its rating counts toward the score."
+    return text
+
+
+def company_card(b, rank, above):
+    phone = tel(b.get("telephone"))
+    website = b.get("website") or ""
+    site_link = (f'<a href="{esc(website)}" target="_blank" rel="noopener noreferrer">Website ↗</a>'
+                 if re.match(r"https?://", website, re.I) else "")
+    query = urllib.parse.quote(" ".join(filter(None, [b["company"], b.get("address")])), safe="")
+    maps = "https://www.google.com/maps/search/?api=1&amp;query=" + query
+    call = f'<a href="tel:{esc(phone)}">Call {esc(b["telephone"])}</a>' if phone else ""
+    return f'''<article class="company-card" id="{slugify(b["company"])}">
+          <div class="rank">#{rank}</div>
+          <div class="company-main">
+            <h3>{esc(b["company"])}</h3>
+            <div class="meta">{esc(b.get("address") or "Address not listed")}</div>
+            <div class="chips"><span class="chip">{esc(b["serviceType"])}</span><span class="chip">{b["reviewCount"]:,} Google reviews</span></div>
+          </div>
+          <div class="score-block">
+            <div class="score">{b["_score"]:.1f}</div>
+            <div class="score-label">Directory score</div>
+            <div class="rating"><b>★</b> {b["rating"]:.1f} / 5</div>
+          </div>
+          <p class="card-why">{esc(why_text(b, rank, above))}</p>
+          <div class="card-actions">{call}{site_link}<a href="{maps}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a></div>
+        </article>'''
+
+
+def rank_table(ranked):
+    rows = []
+    for i, b in enumerate(ranked, 1):
+        phone = tel(b.get("telephone"))
+        phone_cell = f'<a href="tel:{esc(phone)}">{esc(b["telephone"])}</a>' if phone else "-"
+        rows.append(f'<tr><td class="pos">#{i}</td><td>{esc(b["company"])}</td>'
+                    f'<td class="num"><b>{b["_score"]:.1f}</b></td><td class="num">{b["rating"]:.1f} ★</td>'
+                    f'<td class="num">{b["reviewCount"]:,}</td><td class="num">{phone_cell}</td></tr>')
+    return ('<div class="table-wrap"><table class="rank-table">'
+            '<thead><tr><th>Rank</th><th>Company</th><th class="num">Score</th><th class="num">Google rating</th>'
+            '<th class="num">Reviews</th><th class="num">Phone</th></tr></thead><tbody>'
+            + "".join(rows) + '</tbody></table></div>')
+
+
+def build_guide(g):
+    svc, area, ranked = g["svc"], g["area"], g["ranked"]
+    n = len(ranked)
+    top = ranked[0]
+    avg = sum(b["rating"] for b in ranked) / n
+    total_reviews = sum(b["reviewCount"] for b in ranked)
+    both = sum(1 for b in ranked if b["serviceType"] == "Plumbing & HVAC")
+    other_service = "plumbing" if svc["key"] == "hvac" else "HVAC"
+
+    intro = (f"We ranked the {n} {svc['plural']} in our directory that are listed in or around {area}, SC. "
+             f"Rankings use Google customer ratings and review volume.")
+    p1 = (f"Looking for a reputable {svc['noun']} in {area}? This list compares {n} local companies side by side "
+          f"so you can see who has earned the strongest reputation with customers. Each company gets a directory "
+          f"score of up to 100, based on its Google rating ({PCT_RATING}% of the score) and how many Google "
+          f"reviews it has ({PCT_REVIEWS}%).")
+    p2 = (f"{esc(top['company'])} leads the list with a directory score of {top['_score']:.1f} "
+          f"({top['rating']:.1f} stars from {top['reviewCount']:,} Google reviews). Across all {n} companies the "
+          f"average Google rating is {avg:.1f} stars, and together they have {total_reviews:,} Google reviews.")
+    p3 = ""
+    if both:
+        p3 = (f" {both} of these {'company also offers' if both == 1 else 'companies also offer'} "
+              f"{other_service} services, so you may see {'it' if both == 1 else 'them'} on our "
+              f"{other_service} rankings as well.")
+
+    detail_count = min(TOP_N, n)
+    detail_heading = (f"All {n} {svc['plural']} in {area}, in detail" if n <= TOP_N
+                      else f"Top {TOP_N} {svc['heading']} in {area}, in detail")
+    cards = "\n        ".join(company_card(b, i, ranked[i - 2] if i > 1 else None)
+                              for i, b in enumerate(ranked[:detail_count], 1))
+
+    unranked_html = ""
+    if g["unranked"]:
+        names = ", ".join(esc(b["company"]) for b in g["unranked"])
+        unranked_html = (f"<h2>Listed but not ranked</h2><p>{names} "
+                         f"{'is' if len(g['unranked']) == 1 else 'are'} listed for {esc(area)} but "
+                         f"{'does' if len(g['unranked']) == 1 else 'do'} not have a Google rating or review count "
+                         f"in our data yet, so we cannot score {'it' if len(g['unranked']) == 1 else 'them'}.</p>")
+
+    related = []
+    for other in guides:
+        if other is g:
+            continue
+        if other["svc"] is svc or other["area"] == area:
+            related.append(other)
+    related_html = "".join(f'<li><a href="{o["path"]}">{esc(o["title"])}</a></li>' for o in related)
+
+    desc = trim(f"Our {YEAR} ranking of the best {svc['plural']} in {area}, SC. Compare {n} local companies by "
+                f"Google rating and review count. Top pick: {top['company']}.", 158)
+    if len(f"Our {YEAR} ranking of the best {svc['plural']} in {area}, SC. Compare {n} local companies by Google rating and review count. Top pick: {top['company']}.") > 158:
+        desc = trim(f"Our {YEAR} ranking of the best {svc['plural']} in {area}, SC. Compare {n} local companies "
+                    f"by Google rating and review count.", 158)
+
+    body = f'''{hero(g["title"], intro, [("Home", "/"), ("Rankings", "/rankings/"), (f"{svc['heading']} in {area}", g["path"])],
+                     f"Last updated {SNAP_MONTH}. Data snapshot: {SNAP_LONG}.")}
+
+    <div class="page-wrap prose">
+      <p>{p1}</p>
+      <p>{p2}{p3}</p>
+
+      {local_note()}
+
+      <h2>{esc(svc["heading"])} in {esc(area)}: rankings at a glance</h2>
+      {rank_table(ranked)}
+
+      <h2>{esc(detail_heading)}</h2>
+      <p>Here is how each company earned its spot. Scores are on the same scale across every page of this directory, so a score here can be compared with a score on any other ranking.</p>
+      <div class="guide-list">
+        {cards}
+      </div>
+      {unranked_html}
+
+      <h2>How these rankings work</h2>
+      <div class="note-box">
+        <p><b>Google rating: {PCT_RATING}% of the score.</b> <b>Google review count: {PCT_REVIEWS}% of the score.</b> Review count is scaled logarithmically so a very large number of reviews does not overwhelm a company's actual rating.</p>
+        <p>Scores are comparative calculations from public Google data, not Google ratings and not endorsements. <a href="/how-we-rank/">Read the full methodology</a>.</p>
+      </div>
+
+      <h2>About this list</h2>
+      <p>Companies are included when their Google Maps listing has an address in {esc(area)} or when they appeared in our Google Maps research for {esc(area)}. Many {svc["plural"]} serve several nearby communities, so confirm service area, licensing, insurance, and pricing directly with any company you are considering. Ratings and review counts come from a snapshot dated {SNAP_LONG} and can change.</p>
+
+      <h2>More rankings</h2>
+      <ul class="link-list">{related_html}<li><a href="/rankings/">See all rankings</a></li></ul>
+    </div>
+
+    {CONTACT_SECTION}'''
+
+    ld = {"@context": "https://schema.org", "@graph": [
+        {"@type": "CollectionPage", "name": g["title"], "description": desc, "dateModified": DATA_SNAPSHOT,
+         "inLanguage": "en-US"},
+        {"@type": "ItemList", "name": g["title"], "numberOfItems": n,
+         "itemListElement": [{"@type": "ListItem", "position": i, "name": b["company"]}
+                             for i, b in enumerate(ranked[:detail_count], 1)]},
+    ]}
+    if SITE_URL:
+        ld["@graph"][0]["url"] = SITE_URL + g["path"]
+        ld["@graph"].append({"@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": SITE_URL + "/"},
+            {"@type": "ListItem", "position": 2, "name": "Rankings", "item": SITE_URL + "/rankings/"},
+            {"@type": "ListItem", "position": 3, "name": g["title"], "item": SITE_URL + g["path"]}]})
+    write(g["path"], page(g["title"], desc, g["path"], body, ld))
+
+
+# =====================================================================
+# Hub, methodology, about, contact, 404
+# =====================================================================
+def guide_columns(detailed):
+    cols = []
+    for svc in SERVICES:
+        links = []
+        for g in [x for x in guides if x["svc"] is svc]:
+            n = len(g["ranked"])
+            if detailed:
+                top = g["ranked"][0]
+                links.append(f'<a href="{g["path"]}"><div><b>{esc(g["area"])}</b>'
+                             f'<small>Top ranked: {esc(top["company"])} ({top["_score"]:.1f})</small></div>'
+                             f'<span>{n} ranked</span></a>')
+            else:
+                links.append(f'<a href="{g["path"]}"><b>{esc(g["area"])}</b><span>{n} ranked</span></a>')
+        cols.append(f'<div class="guide-col"><h3>Best {esc(svc["heading"])}</h3>{"".join(links)}</div>')
+    return f'<div class="guide-columns">{"".join(cols)}</div>'
+
+
+def build_rankings():
+    title = f"Best Plumbers & HVAC Companies in the Charleston Area ({YEAR})"
+    desc = trim(f"Browse our {YEAR} rankings of the best plumbing and HVAC companies in Charleston, North Charleston, "
+                f"Summerville, Mount Pleasant and nearby Lowcountry communities.", 158)
+    body = f'''{hero(title, "Pick your city and service to see how local companies rank by Google rating and review volume.",
+                     [("Home", "/"), ("Rankings", "/rankings/")], f"Last updated {SNAP_MONTH}.")}
+
+    <div class="page-wrap prose">
+      {guide_columns(True)}
+      <h2>Not seeing your city?</h2>
+      <p>We only publish a ranking when we have enough companies with ratings and reviews in our data to make the comparison meaningful. You can still search every listing, with filters for service and area, in the <a href="/#directory">full directory</a>. Or learn <a href="/how-we-rank/">how the rankings work</a>.</p>
+    </div>
+
+    {CONTACT_SECTION}'''
+    write("/rankings/", page(title, desc, "/rankings/", body))
+
+
+def build_how_we_rank():
+    title = "How We Rank Home Service Companies | " + SITE_NAME
+    desc = trim(f"How {SITE_NAME} scores plumbing and HVAC companies: {PCT_RATING}% Google rating, {PCT_REVIEWS}% "
+                f"Google review count, with data from Google Maps.", 158)
+    scored = [b for b in data if b["_score"] is not None]
+    # Worked example using real numbers from the directory
+    perfect_small = min([b for b in scored if b["rating"] == 5.0], key=lambda b: b["reviewCount"], default=None)
+    best = max(scored, key=lambda b: b["_score"])
+    example = ""
+    if perfect_small and perfect_small is not best:
+        example = (f"<p><b>A worked example.</b> A company with a perfect 5.0 rating from only {perfect_small['reviewCount']:,} "
+                   f"reviews scores {perfect_small['_score']:.1f} in this directory. A company rated {best['rating']:.1f} "
+                   f"from {best['reviewCount']:,} reviews scores {best['_score']:.1f}. A handful of reviews cannot "
+                   f"match the track record that hundreds or thousands of customers provide, and the formula reflects that.</p>")
+    body = f'''{hero("How We Rank Home Service Companies",
+                     "Every company on this site is scored with the same formula, using public Google ratings and review counts.",
+                     [("Home", "/"), ("How we rank", "/how-we-rank/")], f"Last updated {SNAP_MONTH}.")}
+
+    <div class="page-wrap prose">
+      <h2>The short version</h2>
+      <p>Each company receives a directory score of up to 100. Two things make up that score: how highly customers rate the company on Google, and how many customers have taken the time to review it.</p>
+      <div class="weights">
+        <div class="weight-row"><div><b>Google rating</b><span>{PCT_RATING}% of the score</span></div><strong>{PCT_RATING}%</strong></div>
+        <div class="weight-track"><i style="width:{PCT_RATING}%"></i></div>
+        <div class="weight-row"><div><b>Google review count</b><span>{PCT_REVIEWS}% of the score</span></div><strong>{PCT_REVIEWS}%</strong></div>
+        <div class="weight-track blue"><i style="width:{PCT_REVIEWS}%"></i></div>
+        <p class="formula">Score = (normalized rating × {WEIGHT_RATING}) + (normalized review volume × {WEIGHT_REVIEWS})</p>
+      </div>
+
+      <h2>How the two parts are calculated</h2>
+      <p><b>Rating:</b> the company's Google star rating divided by 5, so a 4.5-star company earns 90 out of 100 on this part.</p>
+      <p><b>Review volume:</b> the logarithm of the company's review count, compared with the most-reviewed company in the directory ({MAX_REVIEWS:,} reviews). A logarithm means the first reviews count for a lot and later reviews count for less. That keeps one very large company from overwhelming everyone else, while still rewarding a long track record.</p>
+      {example}
+
+      <h2>Data source</h2>
+      <p>Ratings, review counts, phone numbers, addresses, and websites come from Google Maps listings, collected in a research snapshot dated {SNAP_LONG}. We do not edit ratings or review counts.</p>
+
+      <h2>Update schedule</h2>
+      <p>{esc(UPDATE_NOTE)}</p>
+
+      <h2>Which companies are included</h2>
+      <p>The directory covers plumbing and HVAC companies that appeared in our Google Maps research for Charleston and nearby communities. It is not a complete list of every contractor in the area. A company that offers both plumbing and HVAC appears in both categories. A company missing a rating or a review count is shown as unranked rather than being scored as zero.</p>
+
+      <h2>What a score does not tell you</h2>
+      <p>Directory scores are comparative calculations, not Google ratings and not endorsements. They do not verify licensing, insurance, pricing, workmanship, or availability. Before hiring anyone, confirm those details directly with the company and read recent reviews yourself.</p>
+
+      <h2>See the rankings</h2>
+      <p>Browse the <a href="/rankings/">rankings by city and service</a>, or search every listing in the <a href="/#directory">full directory</a>.</p>
+    </div>
+
+    {CONTACT_SECTION}'''
+    write("/how-we-rank/", page(title, desc, "/how-we-rank/", body))
+
+
+def build_about():
+    title = "About " + SITE_NAME
+    desc = trim(f"{SITE_NAME} is a Charleston directory built by a West Ashley native. Local plumbing and HVAC "
+                f"companies ranked by Google rating and review volume.", 158)
+    body = f'''{hero("About " + SITE_NAME,
+                     "A directory of plumbing and HVAC companies in Charleston, South Carolina, built by a local.",
+                     [("Home", "/"), ("About", "/about/")])}
+
+    <div class="page-wrap prose">
+      <h2>Built by a Charleston local</h2>
+      <p>{esc(LOCAL_BIO)}</p>
+      <p>{esc(LOCAL_PITCH)}</p>
+
+      <h2>What this site does</h2>
+      <p>Choosing a plumber or HVAC company usually means scrolling through dozens of listings and guessing which star ratings to trust. {esc(SITE_NAME)} puts local companies side by side and ranks them with one consistent formula, so you can compare quickly.</p>
+
+      <h2>How the rankings are made</h2>
+      <p>Every company is scored from its public Google rating and review count. Ratings carry the most weight, and review count adds context about how much customer feedback sits behind the rating. The formula is applied the same way to every company, and my own experience with a company does not change its score. The <a href="/how-we-rank/">methodology page</a> explains it in full.</p>
+
+      <h2>Where to start</h2>
+      <p>Browse the <a href="/rankings/">rankings by city and service</a>, or use the <a href="/#directory">full directory</a> to search and filter every listing.</p>
+
+      <h2>Get in touch</h2>
+      <p>Questions about the directory, or a detail on a listing that looks wrong? Call <a href="tel:{PHONE_TEL}">{PHONE_DISPLAY}</a>.</p>
+    </div>'''
+    write("/about/", page(title, desc, "/about/", body))
+
+
+def build_contact():
+    title = "Contact " + SITE_NAME
+    desc = trim(f"Contact {SITE_NAME} by phone at {PHONE_DISPLAY} with questions about the directory or a listing.", 158)
+    body = f'''{hero("Contact " + SITE_NAME,
+                     "Questions about the directory or a listing? Call or contact me at the number below.",
+                     [("Home", "/"), ("Contact", "/contact/")])}
+
+    <div class="page-wrap prose">
+      <p>If a company's details on this site look wrong, or you have a question about how a ranking works, please get in touch.</p>
+    </div>
+
+    {CONTACT_SECTION}'''
+    write("/contact/", page(title, desc, "/contact/", body))
+
+
+def build_404():
+    body = f'''    <section class="page-hero">
+      <div class="page-hero-inner">
+        <h1>Page not found</h1>
+        <p>That page does not exist. Try the <a href="/rankings/" style="color:#9fd0d8">rankings</a> or the <a href="/#directory" style="color:#9fd0d8">full directory</a>.</p>
+      </div>
+    </section>'''
+    text = page("Page not found | " + SITE_NAME, "Page not found.", "/404.html", body)
+    text = text.replace('<meta name="description"', '<meta name="robots" content="noindex">\n  <meta name="description"', 1)
+    (ROOT / "404.html").write_text(text, encoding="utf-8")
+
+
+# =====================================================================
+# Homepage blocks, robots.txt, sitemap.xml
+# =====================================================================
+def inject(text, name, content):
+    pattern = re.compile(rf"(<!-- {name}:START -->)(.*?)(<!-- {name}:END -->)", re.S)
+    if not pattern.search(text):
+        raise SystemExit(f"index.html is missing the <!-- {name}:START --> / <!-- {name}:END --> markers.")
+    return pattern.sub(lambda m: m.group(1) + "\n" + content + "\n    " + m.group(3), text, count=1)
+
+
+def update_homepage():
+    p = ROOT / "index.html"
+    text = p.read_text(encoding="utf-8")
+    home_desc = "Find and compare plumbing and HVAC companies serving the Charleston, South Carolina area."
+    seo = seo_tags("Charleston Home Services | Plumbing & HVAC Directory", home_desc, "/")
+    guides_block = f'''    <section class="guides-section" id="rankings">
+      <div class="section-heading">
+        <div><div class="eyebrow dark">RANKINGS BY CITY</div><h2>Best companies near you</h2></div>
+      </div>
+      {guide_columns(False)}
+      <p class="data-note"><a href="/rankings/">See all rankings</a>. Each ranking uses the same scoring model and the same {SNAP_LONG} data snapshot.</p>
+    </section>'''
+    text = inject(text, "SEO", "  " + seo)
+    text = inject(text, "GUIDES", guides_block)
+    text = inject(text, "LOCAL", local_section())
+    text = inject(text, "FOOTER", "  " + footer_html())
+    p.write_text(text, encoding="utf-8")
+
+
+def write_robots_and_sitemap():
+    robots = "User-agent: *\nAllow: /\n"
+    sitemap_path = ROOT / "sitemap.xml"
+    if SITE_URL:
+        urls = ["/", "/rankings/"] + [g["path"] for g in guides] + ["/how-we-rank/", "/about/", "/contact/"]
+        entries = "".join(f"  <url><loc>{esc(SITE_URL + u)}</loc><lastmod>{DATA_SNAPSHOT}</lastmod></url>\n" for u in urls)
+        sitemap_path.write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
+                                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries + "</urlset>\n",
+                                encoding="utf-8")
+        robots += f"\nSitemap: {SITE_URL}/sitemap.xml\n"
+    elif sitemap_path.exists():
+        sitemap_path.unlink()
+    (ROOT / "robots.txt").write_text(robots, encoding="utf-8")
+
+
+# =====================================================================
+# Run
+# =====================================================================
+if __name__ == "__main__":
+    # Remove old ranking pages first so a page that no longer qualifies does not linger.
+    for old in ROOT.glob("best-*"):
+        if old.is_dir():
+            shutil.rmtree(old)
+
+    for g in guides:
+        build_guide(g)
+    build_rankings()
+    build_how_we_rank()
+    build_about()
+    build_contact()
+    build_404()
+    update_homepage()
+    write_robots_and_sitemap()
+
+    print(f"Built {len(guides)} ranking pages + rankings hub, how-we-rank, about, contact, 404.")
+    for g in guides:
+        print(f"  {g['path']:<48} {len(g['ranked']):>2} ranked")
+    if skipped:
+        print(f"\nSkipped (fewer than {MIN_COMPANIES} ranked companies):")
+        for heading, area, count in skipped:
+            print(f"  {heading} in {area}: {count}")
+    if SITE_URL:
+        print(f"\nDomain set to {SITE_URL}: canonical tags and sitemap.xml written.")
+    else:
+        print("\nNo domain set yet, so canonical tags and sitemap.xml were NOT written.\n"
+              "When you have your domain, run:  python build.py https://www.yourdomain.com")
