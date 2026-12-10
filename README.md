@@ -8,8 +8,10 @@ A responsive, static directory website built from the uploaded workbook.
 - `app.js` - homepage search, filters, sorting, score calculation and business cards
 - `businesses.json` - 74 listings exported from the workbook. This is the single source of truth.
 - `build.py` - **page generator.** Creates the ranking pages, rankings hub, methodology, about, contact and 404 pages, `robots.txt` and `sitemap.xml` from `businesses.json`
+- `content/articles/` - **your articles**, one simple text file (`.md`) per article. This is the only place you write articles. See "Add an article" below.
 - Generated pages (rebuilt by `build.py`; do not edit them by hand, your changes will be overwritten):
   - `best-hvac-companies-<city>-sc/` and `best-plumbers-<city>-sc/` - one ranking page per service and city
+  - `articles/` (the articles hub plus one page per article)
   - `rankings/`, `how-we-rank/`, `about/`, `contact/`, `404.html`, `robots.txt`
 
 ## Ranking model
@@ -21,6 +23,41 @@ For listings with both metrics:
 Listings missing either rating or review count are displayed as unranked rather than having missing data silently treated as zero.
 
 The weights are set in two places that must match: `app.js` (homepage) and `WEIGHT_RATING` / `WEIGHT_REVIEWS` in `build.py` (generated pages). If you change one, change both and rebuild. The methodology page and every ranking page read their percentages from `build.py`.
+
+## Add an article
+Articles live in `content/articles/`. To publish a new one:
+1. Copy an existing file in that folder and give the copy a new name. The file name becomes the web address, so use lowercase words and dashes, for example `prepare-water-heater-for-winter.md`.
+2. Change the block at the top (between the two `---` lines), then replace the text underneath with your article.
+3. Run `python build.py` (add your address if you have one, see below). The article appears on its own page, on the Articles page, in the homepage "Homeowner tips" section (newest three), in the footer, and in the sitemap.
+
+**The block at the top**
+
+    ---
+    title: The headline shown on the page
+    seo_title: Shorter title for Google (about 60 characters, optional)
+    subtitle: One line under the headline (optional)
+    summary: One or two sentences shown on article cards and in Google results
+    category: Plumbing
+    service: plumbing
+    date: 2026-12-08
+    updated: 2026-12-08
+    disclaimer: Optional. Replaces the standard disclaimer at the bottom.
+    ---
+
+- `service` is `plumbing` or `hvac`. It adds a "Compare Charleston-area ..." list to the article and links the article from the matching ranking pages. Leave it blank for general articles.
+- `date` is the day it was first published. When you edit an article later, change `updated` and leave `date` alone. Dates must look like `2026-12-08`.
+- Add the line `draft: true` to keep an unfinished article hidden. Remove the line to publish it.
+
+**Writing the article**
+
+- A line starting with `## ` is a section heading. Sections automatically appear in the "In this article" list once an article has four or more.
+- A line starting with `- ` is a bullet. A line starting with `- [ ] ` is a checklist item. A line starting with `1. ` is a numbered step.
+- A line that is only `**bold text**` becomes a small sub-heading. Use `**bold**` inside a sentence for emphasis.
+- Links: `[text](https://example.com)` for outside sites, or `[text](/rankings/)` for pages on this site.
+- Leave a blank line between paragraphs and before and after every list.
+- Highlight boxes start with a line like `:::takeaways`, `:::tip`, or `:::warning` and end with a line that is only `:::`. Add a title after the word, for example `:::tip Find your main water shutoff now`. See the two existing articles for examples.
+
+If a file has a mistake (missing title, wrong date format, no `---` lines), the build skips it and prints a warning that says what to fix.
 
 ## Build the pages
 `build.py` needs only Python 3.8 or newer. No packages to install. From this folder:

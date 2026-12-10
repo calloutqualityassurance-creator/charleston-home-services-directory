@@ -7,6 +7,7 @@ Reads businesses.json and writes the static pages that Google can index:
 
   /best-hvac-companies-<city>-sc/      one page per service + city
   /best-plumbers-<city>-sc/
+  /articles/                           articles hub + one page per article (written in content/articles/*.md)
   /rankings/                           hub page linking to every ranking
   /how-we-rank/                        methodology
   /about/   /contact/
@@ -154,6 +155,150 @@ for svc in SERVICES:
         })
 
 # =====================================================================
+# Articles (content/articles/*.md)
+# =====================================================================
+ARTICLE_DIR = ROOT / "content" / "articles"
+CALLOUT_TITLES = {"takeaways": "Key takeaways", "tip": "Quick tip", "warning": "Safety first"}
+
+
+def month_year(d):
+    return f"{d:%B} {d.year}"
+
+
+def short(text, limit):
+    return text if len(text) <= limit else text[: limit - 3].rsplit(" ", 1)[0] + "..."
+
+
+def inline_md(text):
+    """**bold** and [text](https://link) or [text](/page/) - everything else is escaped."""
+    t = esc(text)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+
+    def link(m):
+        url = m.group(2)
+        ext = ' target="_blank" rel="noopener noreferrer"' if url.startswith("http") else ""
+        return f'<a href="{url}"{ext}>{m.group(1)}</a>'
+
+    return re.sub(r"\[([^\]]+)\]\(((?:https?://|/)[^)\s]+)\)", link, t)
+
+
+def render_blocks(lines, headings):
+    out, para, items = [], [], []
+    kind = {"v": None}
+
+    def flush_para():
+        if para:
+            text = " ".join(para)
+            if re.fullmatch(r"\*\*[^*]+\*\*", text):
+                out.append(f'<h3 class="sub">{esc(text[2:-2])}</h3>')
+            else:
+                out.append(f"<p>{inline_md(text)}</p>")
+            para.clear()
+
+    def flush_list():
+        if items:
+            tag = "ol" if kind["v"] == "ol" else "ul"
+            cls = ' class="check"' if kind["v"] == "check" else ""
+            out.append(f"<{tag}{cls}>" + "".join(items) + f"</{tag}>")
+            items.clear()
+        kind["v"] = None
+
+    def add_item(k, text):
+        if kind["v"] not in (None, k):
+            flush_list()
+        kind["v"] = k
+        items.append(f"<li>{inline_md(text)}</li>")
+
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        if stripped.startswith(":::") and len(stripped) > 3:          # callout block
+            flush_para(); flush_list()
+            ckind, _, ctitle = stripped[3:].strip().partition(" ")
+            inner, j = [], i + 1
+            while j < len(lines) and lines[j].strip() != ":::":
+                inner.append(lines[j]); j += 1
+            ctitle = ctitle.strip() or CALLOUT_TITLES.get(ckind, "")
+            out.append(f'<aside class="callout callout-{esc(ckind)}"><div class="callout-title">{esc(ctitle)}</div>'
+                       f'{render_blocks(inner, [])}</aside>')
+            i = j + 1
+            continue
+        if not stripped:
+            flush_para(); flush_list(); i += 1; continue
+        m = re.match(r"(#{2,3})\s+(.*)", stripped)
+        if m:
+            flush_para(); flush_list()
+            text = m.group(2).strip()
+            if len(m.group(1)) == 2:
+                hid, n = slugify(text), 2
+                while hid in [h[0] for h in headings]:
+                    hid = f"{slugify(text)}-{n}"; n += 1
+                headings.append((hid, text))
+                out.append(f'<h2 id="{hid}">{esc(text)}</h2>')
+            else:
+                out.append(f'<h3>{esc(text)}</h3>')
+            i += 1; continue
+        m = re.match(r"[-*]\s+\[( |x|X)\]\s+(.*)", stripped)
+        if m:
+            flush_para(); add_item("check", m.group(2)); i += 1; continue
+        m = re.match(r"[-*]\s+(.*)", stripped)
+        if m:
+            flush_para(); add_item("ul", m.group(1)); i += 1; continue
+        m = re.match(r"\d+\.\s+(.*)", stripped)
+        if m:
+            flush_para(); add_item("ol", m.group(1)); i += 1; continue
+        flush_list()
+        para.append(stripped)
+        i += 1
+    flush_para(); flush_list()
+    return "\n".join(out)
+
+
+def load_articles():
+    found = []
+    if not ARTICLE_DIR.exists():
+        return found
+    for f in sorted(ARTICLE_DIR.glob("*.md")):
+        raw = f.read_text(encoding="utf-8").replace("\r\n", "\n")
+        m = re.match(r"---\n(.*?)\n---\n(.*)\Z", raw, re.S)
+        if not m:
+            print(f"WARNING: {f.name} skipped - it must start with a --- front matter block.")
+            continue
+        meta = {}
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip()
+        if meta.get("draft", "").lower() in ("true", "yes", "1"):
+            print(f"Skipping draft: {f.name}")
+            continue
+        missing = [k for k in ("title", "summary", "date") if not meta.get(k)]
+        if missing:
+            print(f"WARNING: {f.name} skipped - missing {', '.join(missing)} in the front matter.")
+            continue
+        try:
+            published = datetime.date.fromisoformat(meta["date"])
+            updated = datetime.date.fromisoformat(meta.get("updated") or meta["date"])
+        except ValueError:
+            print(f"WARNING: {f.name} skipped - dates must look like 2026-12-08.")
+            continue
+        body = m.group(2).strip()
+        found.append({
+            "slug": f.stem, "path": f"/articles/{f.stem}/", "title": meta["title"],
+            "seo_title": meta.get("seo_title") or meta["title"], "subtitle": meta.get("subtitle", ""),
+            "summary": meta["summary"], "category": meta.get("category", "Home tips"),
+            "service": meta.get("service", ""), "published": published, "updated": updated,
+            "disclaimer": meta.get("disclaimer", ""), "body": body,
+            "minutes": max(1, round(len(re.findall(r"\w+", body)) / 200)),
+        })
+    found.sort(key=lambda a: (a["published"], a["title"]), reverse=True)
+    return found
+
+
+ARTICLES = load_articles()
+
+
+# =====================================================================
 # Shared page pieces
 # =====================================================================
 FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n'
@@ -163,8 +308,8 @@ FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n'
 
 HEADER = ('<header class="site-header">\n'
           '    <a class="brand" href="/"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></a>\n'
-          '    <nav><a class="nav-extra" href="/#directory">Find a Pro</a><a href="/rankings/">Rankings</a>'
-          '<a class="nav-extra" href="/how-we-rank/">How we rank</a><a href="/contact/">Contact</a></nav>\n'
+          '    <nav><a href="/#directory">Find a Pro</a><a href="/rankings/">Rankings</a><a href="/articles/">Articles</a>'
+          '<a href="/how-we-rank/">How we rank</a><a href="/contact/">Contact</a></nav>\n'
           '  </header>')
 
 CONTACT_SECTION = f'''<section class="contact-section narrow" id="contact">
@@ -179,11 +324,15 @@ CONTACT_SECTION = f'''<section class="contact-section narrow" id="contact">
 
 def footer_html():
     guide_links = "".join(f'<a href="{g["path"]}">{esc(g["title"].replace(f" ({YEAR})", ""))}</a>' for g in guides)
+    article_block = ""
+    if ARTICLES:
+        links = "".join(f'<a href="{a["path"]}">{esc(short(a["title"], 62))}</a>' for a in ARTICLES[:5])
+        article_block = f'\n    <div class="footer-label">LATEST ARTICLES</div>\n    <div class="footer-links guides">{links}</div>'
     return f'''<footer>
     <div class="brand"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></div>
-    <div class="footer-links"><a href="/rankings/">Rankings</a><a href="/how-we-rank/">How we rank</a><a href="/about/">About</a><a href="/contact/">Contact</a></div>
+    <div class="footer-links"><a href="/rankings/">Rankings</a><a href="/articles/">Articles</a><a href="/how-we-rank/">How we rank</a><a href="/about/">About</a><a href="/contact/">Contact</a></div>
     <div class="footer-label">TOP RANKINGS</div>
-    <div class="footer-links guides">{guide_links}</div>
+    <div class="footer-links guides">{guide_links}</div>{article_block}
     <p>Independent local business directory · Charleston, South Carolina · Contact: <a class="footer-phone" href="tel:{PHONE_TEL}">{PHONE_DISPLAY}</a></p>
     <small>Business details are provided for informational purposes. Verify licensing, insurance, service availability, pricing, and current reviews directly with each provider.</small>
   </footer>'''
@@ -395,6 +544,12 @@ def build_guide(g):
             related.append(other)
     related_html = "".join(f'<li><a href="{o["path"]}">{esc(o["title"])}</a></li>' for o in related)
 
+    helpful = [a for a in ARTICLES if a["service"] == svc["key"]]
+    helpful_html = ""
+    if helpful:
+        helpful_html = ("<h2>Helpful reading</h2><ul class=\"link-list\">"
+                        + "".join(f'<li><a href="{a["path"]}">{esc(a["title"])}</a></li>' for a in helpful)
+                        + "</ul>\n      ")
     desc = trim(f"Our {YEAR} ranking of the best {svc['plural']} in {area}, SC. Compare {n} local companies by "
                 f"Google rating and review count. Top pick: {top['company']}.", 158)
     if len(f"Our {YEAR} ranking of the best {svc['plural']} in {area}, SC. Compare {n} local companies by Google rating and review count. Top pick: {top['company']}.") > 158:
@@ -429,7 +584,7 @@ def build_guide(g):
       <h2>About this list</h2>
       <p>Companies are included when their Google Maps listing has an address in {esc(area)} or when they appeared in our Google Maps research for {esc(area)}. Many {svc["plural"]} serve several nearby communities, so confirm service area, licensing, insurance, and pricing directly with any company you are considering. Ratings and review counts come from a snapshot dated {SNAP_LONG} and can change.</p>
 
-      <h2>More rankings</h2>
+      {helpful_html}<h2>More rankings</h2>
       <ul class="link-list">{related_html}<li><a href="/rankings/">See all rankings</a></li></ul>
     </div>
 
@@ -449,6 +604,105 @@ def build_guide(g):
             {"@type": "ListItem", "position": 2, "name": "Rankings", "item": SITE_URL + "/rankings/"},
             {"@type": "ListItem", "position": 3, "name": g["title"], "item": SITE_URL + g["path"]}]})
     write(g["path"], page(g["title"], desc, g["path"], body, ld))
+
+
+# =====================================================================
+# Article pages and hub
+# =====================================================================
+def article_card(a):
+    return (f'<a class="article-card" href="{a["path"]}"><span class="chip">{esc(a["category"])}</span>'
+            f'<h3>{esc(a["title"])}</h3><p>{esc(a["summary"])}</p>'
+            f'<div class="article-meta"><span>Updated {month_year(a["updated"])}</span>'
+            f'<span>{a["minutes"]} min read</span></div></a>')
+
+
+def build_article(a):
+    headings = []
+    body = render_blocks(a["body"].split("\n"), headings)
+    if len(headings) >= 4:                                   # table of contents before the first section
+        toc = ('<nav class="toc" aria-label="In this article"><b>In this article</b><ol>'
+               + "".join(f'<li><a href="#{hid}">{esc(text)}</a></li>' for hid, text in headings) + "</ol></nav>")
+        at = body.find("<h2")
+        body = body[:at] + toc + "\n" + body[at:]
+
+    svc = next((x for x in SERVICES if x["key"] == a["service"]), None)
+    rank_links = [g for g in guides if svc and g["svc"] is svc]
+    rank_html = ""
+    if rank_links:
+        rank_html = (f'<h2>Compare Charleston-area {esc(svc["plural"])}</h2>'
+                     f'<p>Our rankings compare local {esc(svc["plural"])} by Google rating and review volume. Rankings do not '
+                     f'verify licensing or insurance, so confirm those directly with any company you hire.</p>'
+                     '<ul class="link-list">'
+                     + "".join(f'<li><a href="{g["path"]}">{esc(g["title"])}</a></li>' for g in rank_links)
+                     + '</ul>')
+    others = [x for x in ARTICLES if x is not a][:3]
+    more_html = ""
+    if others:
+        more_html = ('<h2>More articles</h2><ul class="link-list">'
+                     + "".join(f'<li><a href="{x["path"]}">{esc(x["title"])}</a></li>' for x in others)
+                     + '<li><a href="/articles/">See all articles</a></li></ul>')
+    disclaimer = a["disclaimer"] or ("This article is for informational purposes only and is not professional advice. "
+                                     "Consult a licensed professional about your specific situation.")
+    desc = trim(a["summary"], 158)
+    content = f'''{hero(a["title"], esc(a["subtitle"] or a["summary"]),
+                     [("Home", "/"), ("Articles", "/articles/"), (short(a["title"], 52), a["path"])],
+                     f"Last updated {month_year(a['updated'])}. {a['minutes']} min read.")}
+
+    <article class="page-wrap prose article-body">
+{body}
+      <div class="article-end">
+        {rank_html}
+        {more_html}
+        <p class="disclaimer">{esc(disclaimer)}</p>
+      </div>
+    </article>
+
+    {CONTACT_SECTION}'''
+    graph = [{"@type": "Article", "headline": short(a["title"], 110), "description": desc,
+              "datePublished": a["published"].isoformat(), "dateModified": a["updated"].isoformat(),
+              "inLanguage": "en-US", "publisher": {"@type": "Organization", "name": SITE_NAME}}]
+    if SITE_URL:
+        graph[0]["mainEntityOfPage"] = SITE_URL + a["path"]
+        graph.append({"@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": SITE_URL + "/"},
+            {"@type": "ListItem", "position": 2, "name": "Articles", "item": SITE_URL + "/articles/"},
+            {"@type": "ListItem", "position": 3, "name": short(a["title"], 110), "item": SITE_URL + a["path"]}]})
+    write(a["path"], page(a["seo_title"], desc, a["path"], content, {"@context": "https://schema.org", "@graph": graph}))
+
+
+def build_articles_hub():
+    title = "Charleston Plumbing & HVAC Tips and Articles"
+    desc = trim("Seasonal plumbing and HVAC guides for Charleston and Lowcountry homeowners: freeze protection, "
+                "heating maintenance and more.", 158)
+    if ARTICLES:
+        cards = f'<div class="article-grid">{"".join(article_card(a) for a in ARTICLES)}</div>'
+    else:
+        cards = "<p>Articles are coming soon.</p>"
+    body = f'''{hero("Articles and tips for Charleston homeowners",
+                     "Seasonal plumbing and HVAC guides for Charleston and the Lowcountry.",
+                     [("Home", "/"), ("Articles", "/articles/")],
+                     f"Last updated {month_year(max(a['updated'] for a in ARTICLES))}." if ARTICLES else "")}
+
+    <div class="page-wrap prose">
+      {cards}
+      <h2>Looking for a pro?</h2>
+      <p>Compare local plumbing and HVAC companies in our <a href="/rankings/">rankings by city and service</a>, or search every listing in the <a href="/#directory">full directory</a>. New articles are added periodically.</p>
+    </div>
+
+    {CONTACT_SECTION}'''
+    write("/articles/", page(title, desc, "/articles/", body))
+
+
+def articles_section():
+    if not ARTICLES:
+        return ""
+    return f'''    <section class="guides-section" id="articles">
+      <div class="section-heading">
+        <div><div class="eyebrow dark">ARTICLES</div><h2>Homeowner tips for the Lowcountry</h2></div>
+      </div>
+      <div class="article-grid">{"".join(article_card(a) for a in ARTICLES[:3])}</div>
+      <p class="data-note"><a href="/articles/">See all articles</a>. New guides are added periodically.</p>
+    </section>'''
 
 
 # =====================================================================
@@ -622,6 +876,7 @@ def update_homepage():
     text = inject(text, "SEO", "  " + seo)
     text = inject(text, "GUIDES", guides_block)
     text = inject(text, "LOCAL", local_section())
+    text = inject(text, "ARTICLES", articles_section())
     text = inject(text, "FOOTER", "  " + footer_html())
     p.write_text(text, encoding="utf-8")
 
@@ -630,8 +885,11 @@ def write_robots_and_sitemap():
     robots = "User-agent: *\nAllow: /\n"
     sitemap_path = ROOT / "sitemap.xml"
     if SITE_URL:
-        urls = ["/", "/rankings/"] + [g["path"] for g in guides] + ["/how-we-rank/", "/about/", "/contact/"]
-        entries = "".join(f"  <url><loc>{esc(SITE_URL + u)}</loc><lastmod>{DATA_SNAPSHOT}</lastmod></url>\n" for u in urls)
+        urls = ([(u, DATA_SNAPSHOT) for u in ["/", "/rankings/", "/articles/"]]
+                + [(g["path"], DATA_SNAPSHOT) for g in guides]
+                + [(a["path"], a["updated"].isoformat()) for a in ARTICLES]
+                + [(u, DATA_SNAPSHOT) for u in ["/how-we-rank/", "/about/", "/contact/"]])
+        entries = "".join(f"  <url><loc>{esc(SITE_URL + u)}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls)
         sitemap_path.write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries + "</urlset>\n",
                                 encoding="utf-8")
@@ -650,8 +908,13 @@ if __name__ == "__main__":
         if old.is_dir():
             shutil.rmtree(old)
 
+    if (ROOT / "articles").is_dir():
+        shutil.rmtree(ROOT / "articles")
     for g in guides:
         build_guide(g)
+    for a in ARTICLES:
+        build_article(a)
+    build_articles_hub()
     build_rankings()
     build_how_we_rank()
     build_about()
@@ -660,7 +923,7 @@ if __name__ == "__main__":
     update_homepage()
     write_robots_and_sitemap()
 
-    print(f"Built {len(guides)} ranking pages + rankings hub, how-we-rank, about, contact, 404.")
+    print(f"Built {len(guides)} ranking pages, {len(ARTICLES)} articles + articles hub, rankings hub, how-we-rank, about, contact, 404.")
     for g in guides:
         print(f"  {g['path']:<48} {len(g['ranked']):>2} ranked")
     if skipped:
