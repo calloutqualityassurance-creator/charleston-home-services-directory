@@ -51,19 +51,22 @@ function render() {
     const phone = (b.telephone || "").replace(/[^\d+]/g, "");
     const website = b.website && /^https?:\/\//i.test(b.website) ? `<a href="${esc(b.website)}" target="_blank" rel="noopener noreferrer">Website ↗</a>` : "";
     const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.company,b.address].filter(Boolean).join(" "))}`;
+    const yelpOk = b.yelpRating != null && b.yelpMatch === "confirmed";
+    const yelpChip = yelpOk ? `<span class="chip">Yelp ${b.yelpRating.toFixed(1)} ★${b.yelpReviews != null ? ` (${b.yelpReviews.toLocaleString()})` : ""}</span>` : "";
+    const yelpLink = yelpOk && b.yelpUrl && /^https?:\/\//i.test(b.yelpUrl) ? `<a href="${esc(b.yelpUrl)}" target="_blank" rel="noopener noreferrer">Yelp ↗</a>` : "";
     return `<article class="company-card ${score == null ? "unranked" : ""}">
       <div class="rank" title="${score == null ? "Not ranked" : "Overall rank"}">${score == null ? "—" : `#${b.rank}`}</div>
       <div class="company-main">
         <h3>${esc(b.company)}</h3>
         <div class="meta">${esc(b.address || "Address not provided")}<br>${esc(b.areaNote || "")}</div>
-        <div class="chips"><span class="chip">${esc(b.serviceType)}</span><span class="chip">${b.reviewCount == null ? "Review count unavailable" : `${b.reviewCount.toLocaleString()} Google reviews`}</span></div>
+        <div class="chips"><span class="chip">${esc(b.serviceType)}</span><span class="chip">${b.reviewCount == null ? "Review count unavailable" : `${b.reviewCount.toLocaleString()} Google reviews`}</span>${yelpChip}</div>
       </div>
       <div class="score-block">
         <div class="score">${score == null ? "Unranked" : score}</div>
         <div class="score-label">${score == null ? "Missing data" : "Directory score"}</div>
         <div class="rating">${b.rating == null ? "No rating" : `<b>★</b> ${b.rating.toFixed(1)} / 5`}</div>
       </div>
-      <div class="card-actions">${phone ? `<a href="tel:${esc(phone)}">Call ${esc(b.telephone)}</a>` : ""}${website}<a href="${maps}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a></div>
+      <div class="card-actions">${phone ? `<a href="tel:${esc(phone)}">Call ${esc(b.telephone)}</a>` : ""}${website}${yelpLink}<a href="${maps}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a></div>
     </article>`;
   }).join("");
   $("empty-state").hidden = list.length !== 0;

@@ -105,6 +105,8 @@ When temperatures are expected to fall below freezing:
 
 These steps can help reduce the risk of frozen and burst pipes.
 
+Pipes in the attic are especially exposed. Read [why attic plumbing pipes freeze faster than underground pipes](/articles/why-attic-pipes-freeze-faster-south-carolina/).
+
 :::tip Find your main water shutoff now
 Locate your home's main water shutoff valve before you need it, and make sure everyone in the household knows where it is. If a pipe does burst, shutting off the water quickly limits the damage while you wait for a plumber.
 :::

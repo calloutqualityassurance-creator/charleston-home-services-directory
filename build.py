@@ -19,11 +19,11 @@ to whatever pages exist.
 
 USAGE (needs Python 3.8+, no extra packages):
 
-    python build.py                              # build with no domain set yet
-    python build.py https://www.yourdomain.com   # build WITH your real domain
+    python build.py                              # build using SITE_URL from the settings below
+    python build.py https://other-address.com    # build for a different address (overrides SITE_URL)
 
 Run it again any time you change businesses.json or the settings below.
-When you give it your domain it also writes sitemap.xml and canonical tags.
+With SITE_URL set it also writes sitemap.xml and canonical tags.
 """
 
 import datetime
@@ -42,10 +42,10 @@ ROOT = Path(__file__).resolve().parent
 # SETTINGS - edit these, then run:  python build.py
 # =====================================================================
 SITE_NAME = "Charleston Home Services"
-SITE_URL = ""                      # e.g. "https://www.yourdomain.com" (no trailing slash)
+SITE_URL = "https://bestlowcountryhomeservices.com"   # your live address, no trailing slash. Needed for the sitemap and canonical tags.
 PHONE_DISPLAY = "(843) 648-1785"
 PHONE_TEL = "+18436481785"
-DATA_SNAPSHOT = "2026-12-07"       # date your ratings/review counts were collected (YYYY-MM-DD)
+DATA_SNAPSHOT = ""                 # leave blank: the newest Google data date in businesses.json is used (or force one, e.g. "2026-12-13")
 MIN_COMPANIES = 4                  # a city+service page is only built if it has at least this many RANKED companies
 TOP_N = 10                         # how many companies get a detailed card on each ranking page
 WEIGHT_RATING = 0.63               # must match app.js
@@ -78,6 +78,9 @@ if len(sys.argv) > 1 and sys.argv[1].startswith("http"):
     SITE_URL = sys.argv[1].rstrip("/")
 SITE_URL = SITE_URL.rstrip("/")
 
+_raw = json.loads((ROOT / "businesses.json").read_text(encoding="utf-8"))
+_dates = sorted({b["googleAsOf"] for b in _raw if b.get("googleAsOf")})
+DATA_SNAPSHOT = DATA_SNAPSHOT or (_dates[-1] if _dates else "2026-12-07")
 SNAP = datetime.date.fromisoformat(DATA_SNAPSHOT)
 YEAR = SNAP.year
 SNAP_LONG = f"{SNAP:%B} {SNAP.day}, {SNAP.year}"
@@ -88,6 +91,44 @@ PCT_REVIEWS = round(WEIGHT_REVIEWS * 100)
 
 def esc(value):
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def long_date(d):
+    return f"{d:%B} {d.day}, {d.year}"
+
+
+def date_span(dates):
+    ds = sorted(set(dates))
+    if len(ds) == 1:
+        return long_date(ds[0])
+    a, b = ds[0], ds[-1]
+    if (a.year, a.month) == (b.year, b.month):
+        return f"{a:%B} {a.day} to {b.day}, {b.year}"
+    if a.year == b.year:
+        return f"{a:%B} {a.day} to {b:%B} {b.day}, {b.year}"
+    return f"{long_date(a)} to {long_date(b)}"
+
+
+def item_dates(items):
+    return [datetime.date.fromisoformat(b.get("googleAsOf") or DATA_SNAPSHOT) for b in items] or [SNAP]
+
+
+def snapshot_label(items):
+    return date_span(item_dates(items))
+
+
+def snapshot_sentence(items):
+    one = len(set(item_dates(items))) == 1
+    return f"Data snapshot: {snapshot_label(items)}." if one else f"Google data collected {snapshot_label(items)}."
+
+
+def snapshot_phrase(items):
+    one = len(set(item_dates(items))) == 1
+    return f"a research snapshot dated {snapshot_label(items)}" if one else f"research snapshots collected {snapshot_label(items)}"
+
+
+def yelp_visible(b):
+    return b.get("yelpRating") is not None and b.get("yelpMatch") == "confirmed"
 
 
 def slugify(text):
@@ -467,12 +508,18 @@ def company_card(b, rank, above):
     query = urllib.parse.quote(" ".join(filter(None, [b["company"], b.get("address")])), safe="")
     maps = "https://www.google.com/maps/search/?api=1&amp;query=" + query
     call = f'<a href="tel:{esc(phone)}">Call {esc(b["telephone"])}</a>' if phone else ""
+    yelp_chip = yelp_link = ""
+    if yelp_visible(b):
+        count = f" ({b['yelpReviews']:,})" if b.get("yelpReviews") is not None else ""
+        yelp_chip = f'<span class="chip">Yelp {b["yelpRating"]:.1f} ★{count}</span>'
+        if re.match(r"https?://", b.get("yelpUrl") or ""):
+            yelp_link = f'<a href="{esc(b["yelpUrl"])}" target="_blank" rel="noopener noreferrer">Yelp ↗</a>'
     return f'''<article class="company-card" id="{slugify(b["company"])}">
           <div class="rank">#{rank}</div>
           <div class="company-main">
             <h3>{esc(b["company"])}</h3>
             <div class="meta">{esc(b.get("address") or "Address not listed")}</div>
-            <div class="chips"><span class="chip">{esc(b["serviceType"])}</span><span class="chip">{b["reviewCount"]:,} Google reviews</span></div>
+            <div class="chips"><span class="chip">{esc(b["serviceType"])}</span><span class="chip">{b["reviewCount"]:,} Google reviews</span>{yelp_chip}</div>
           </div>
           <div class="score-block">
             <div class="score">{b["_score"]:.1f}</div>
@@ -480,7 +527,7 @@ def company_card(b, rank, above):
             <div class="rating"><b>★</b> {b["rating"]:.1f} / 5</div>
           </div>
           <p class="card-why">{esc(why_text(b, rank, above))}</p>
-          <div class="card-actions">{call}{site_link}<a href="{maps}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a></div>
+          <div class="card-actions">{call}{site_link}{yelp_link}<a href="{maps}" target="_blank" rel="noopener noreferrer">Google Maps ↗</a></div>
         </article>'''
 
 
@@ -557,7 +604,7 @@ def build_guide(g):
                     f"by Google rating and review count.", 158)
 
     body = f'''{hero(g["title"], intro, [("Home", "/"), ("Rankings", "/rankings/"), (f"{svc['heading']} in {area}", g["path"])],
-                     f"Last updated {SNAP_MONTH}. Data snapshot: {SNAP_LONG}.")}
+                     f"Last updated {SNAP_MONTH}. {snapshot_sentence(ranked)}")}
 
     <div class="page-wrap prose">
       <p>{p1}</p>
@@ -582,7 +629,7 @@ def build_guide(g):
       </div>
 
       <h2>About this list</h2>
-      <p>Companies are included when their Google Maps listing has an address in {esc(area)} or when they appeared in our Google Maps research for {esc(area)}. Many {svc["plural"]} serve several nearby communities, so confirm service area, licensing, insurance, and pricing directly with any company you are considering. Ratings and review counts come from a snapshot dated {SNAP_LONG} and can change.</p>
+      <p>Companies are included when their Google Maps listing has an address in {esc(area)} or when they appeared in our Google Maps research for {esc(area)}. Many {svc["plural"]} serve several nearby communities, so confirm service area, licensing, insurance, and pricing directly with any company you are considering. Ratings and review counts come from Google Maps data collected {snapshot_label(ranked)} and can change.</p>
 
       {helpful_html}<h2>More rankings</h2>
       <ul class="link-list">{related_html}<li><a href="/rankings/">See all rankings</a></li></ul>
@@ -756,6 +803,26 @@ def build_how_we_rank():
                    f"reviews scores {perfect_small['_score']:.1f} in this directory. A company rated {best['rating']:.1f} "
                    f"from {best['reviewCount']:,} reviews scores {best['_score']:.1f}. A handful of reviews cannot "
                    f"match the track record that hundreds or thousands of customers provide, and the formula reflects that.</p>")
+    by_date = {}
+    for b in scored:
+        key = b.get("googleAsOf") or DATA_SNAPSHOT
+        by_date[key] = by_date.get(key, 0) + 1
+    if len(by_date) > 1:
+        parts = "; ".join(f"{c} {'company' if c == 1 else 'companies'} from {long_date(datetime.date.fromisoformat(d))}"
+                          for d, c in sorted(by_date.items(), reverse=True))
+        source_text = (f"Ratings, review counts, phone numbers, addresses, and websites come from Google Maps listings. "
+                       f"The figures were collected on more than one date: {parts}. Companies that could not be matched "
+                       f"in the newest refresh keep their earlier figures until the next update.")
+    else:
+        source_text = (f"Ratings, review counts, phone numbers, addresses, and websites come from Google Maps listings, "
+                       f"collected in a research snapshot dated {SNAP_LONG}.")
+    yelp_count = sum(1 for b in data if yelp_visible(b))
+    yelp_text = ""
+    if yelp_count:
+        yelp_text = (f" Where we found a confirmed Yelp listing ({yelp_count} {'company' if yelp_count == 1 else 'companies'} so far), "
+                     f"its Yelp rating and review count appear on the company's card for reference. Yelp figures do not change a "
+                     f"company's score. Yelp coverage is partial, and scoring only some companies with it would make scores "
+                     f"impossible to compare.")
     body = f'''{hero("How We Rank Home Service Companies",
                      "Every company on this site is scored with the same formula, using public Google ratings and review counts.",
                      [("Home", "/"), ("How we rank", "/how-we-rank/")], f"Last updated {SNAP_MONTH}.")}
@@ -777,7 +844,7 @@ def build_how_we_rank():
       {example}
 
       <h2>Data source</h2>
-      <p>Ratings, review counts, phone numbers, addresses, and websites come from Google Maps listings, collected in a research snapshot dated {SNAP_LONG}. We do not edit ratings or review counts.</p>
+      <p>{source_text} We do not edit ratings or review counts.{yelp_text}</p>
 
       <h2>Update schedule</h2>
       <p>{esc(UPDATE_NOTE)}</p>
@@ -848,6 +915,8 @@ def build_404():
     </section>'''
     text = page("Page not found | " + SITE_NAME, "Page not found.", "/404.html", body)
     text = text.replace('<meta name="description"', '<meta name="robots" content="noindex">\n  <meta name="description"', 1)
+    text = re.sub(r'<link rel="canonical"[^>]*>\s*', "", text)
+    text = re.sub(r'<meta property="og:url"[^>]*>\s*', "", text)
     (ROOT / "404.html").write_text(text, encoding="utf-8")
 
 
@@ -861,6 +930,13 @@ def inject(text, name, content):
     return pattern.sub(lambda m: m.group(1) + "\n" + content + "\n    " + m.group(3), text, count=1)
 
 
+def inject_inline(text, name, content):
+    pattern = re.compile(rf"(<!-- {name}:START -->)(.*?)(<!-- {name}:END -->)", re.S)
+    if not pattern.search(text):
+        raise SystemExit(f"index.html is missing the <!-- {name}:START --> / <!-- {name}:END --> markers.")
+    return pattern.sub(lambda m: m.group(1) + content + m.group(3), text, count=1)
+
+
 def update_homepage():
     p = ROOT / "index.html"
     text = p.read_text(encoding="utf-8")
@@ -871,8 +947,9 @@ def update_homepage():
         <div><div class="eyebrow dark">RANKINGS BY CITY</div><h2>Best companies near you</h2></div>
       </div>
       {guide_columns(False)}
-      <p class="data-note"><a href="/rankings/">See all rankings</a>. Each ranking uses the same scoring model and the same {SNAP_LONG} data snapshot.</p>
+      <p class="data-note"><a href="/rankings/">See all rankings</a>. Each ranking uses the same scoring model. Google data collected {snapshot_label([b for b in data if b["_score"] is not None])}.</p>
     </section>'''
+    text = inject_inline(text, "DATES", snapshot_phrase([b for b in data if b["_score"] is not None]))
     text = inject(text, "SEO", "  " + seo)
     text = inject(text, "GUIDES", guides_block)
     text = inject(text, "LOCAL", local_section())
@@ -934,4 +1011,4 @@ if __name__ == "__main__":
         print(f"\nDomain set to {SITE_URL}: canonical tags and sitemap.xml written.")
     else:
         print("\nNo domain set yet, so canonical tags and sitemap.xml were NOT written.\n"
-              "When you have your domain, run:  python build.py https://www.yourdomain.com")
+              "Set SITE_URL near the top of build.py to your live address, then run:  python build.py")

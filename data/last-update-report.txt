@@ -1,0 +1,14 @@
+Workbook: Charleston_Plumbing_HVAC_Updated_Google_Yelp_Rankings.xlsx
+Google figures dated 2026-12-13 (older figures kept from 2026-12-07)
+Companies imported: 74
+Refreshed with current Google data: 50
+Kept older Google figures (not matched in the refresh): 23
+No Google rating at all (shown as unranked): 1 - Carolina Heat Pipe
+Companies whose Google rating or review count changed: 30
+Yelp matches: 8 (5 confirmed and shown on the site)
+  Yelp NOT shown until confirmed: Blue Collars (Yelp 4.2, 6 reviews)
+  Yelp NOT shown until confirmed: 5 Star Charleston Johns Island (Yelp 4, 5 reviews)
+  Yelp NOT shown until confirmed: Fix-it 24/7 Air Conditioning, Plumbing & Heating (Yelp 2.9, 19 reviews)
+
+PLEASE CHECK THESE BEFORE PUBLISHING:
+  - 5 Star Charleston Johns Island: review count jumped 79 -> 300 (+221) - confirm the new figure is the same listing

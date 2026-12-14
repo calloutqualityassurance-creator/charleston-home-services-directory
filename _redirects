@@ -1,0 +1,6 @@
+# Netlify: keep research files and build scripts from being publicly downloadable.
+/data/*          /404.html   404!
+/content/*       /404.html   404!
+/build.py        /404.html   404!
+/update_data.py  /404.html   404!
+/README.md       /404.html   404!
