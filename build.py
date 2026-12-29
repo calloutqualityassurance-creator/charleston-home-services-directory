@@ -559,6 +559,24 @@ def rank_table(ranked):
             + "".join(rows) + '</tbody></table></div>')
 
 
+NC_HVAC_HELP = """<h2>AC repair, furnace repair, and new installs in North Charleston</h2>
+      <p>Not sure where to start? Pick what you need, then call two or three companies from the list above. Ask each one first whether they handle that job in your neighborhood.</p>
+      <h3>AC repair</h3>
+      <p>Before you call, check that the thermostat is set to cool, the air filter is clean, and the breaker has not tripped. If a breaker trips again, leave it off and tell the company.</p>
+      <h3>Furnace and heat repair</h3>
+      <p><b>If you smell gas, leave the home right away and call 911 or your gas company from outside.</b> For other heating problems, check the thermostat and filter, then describe any noises, smells, or error lights when you call.</p>
+      <h3>New system installation</h3>
+      <p>Get more than one written estimate. Each should name the equipment and size, say whether ductwork is included, and spell out the warranty on parts and labor.</p>
+      <h3>Questions to ask before hiring</h3>
+      <ul>
+        <li>What is your South Carolina license number?</li>
+        <li>Are you insured?</li>
+        <li>Is there a fee just to come out and look?</li>
+        <li>Will I get the price in writing before work starts?</li>
+      </ul>
+      """
+
+
 def build_guide(g):
     svc, area, ranked = g["svc"], g["area"], g["ranked"]
     n = len(ranked)
@@ -628,7 +646,7 @@ def build_guide(g):
 
       <h2>{esc(svc["heading"])} in {esc(area)}: rankings at a glance</h2>
       {rank_table(ranked)}
-
+      {NC_HVAC_HELP if g["path"] == "/best-hvac-companies-north-charleston-sc/" else ""}
       <h2>{esc(detail_heading)}</h2>
       <p>Here is how each company earned its spot. Scores are on the same scale across every page of this directory, so a score here can be compared with a score on any other ranking.</p>
       <div class="guide-list">
