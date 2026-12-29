@@ -896,7 +896,7 @@ def build_west_ashley():
       <p>{esc(b["serviceType"])} · {b["rating"]} stars from {b["reviewCount"]:,} Google reviews · <a href="tel:{tel}">{esc(b["telephone"])}</a> · <a href="{esc(b["website"])}" rel="noopener" target="_blank">Website</a></p>'''
     body = f'''{hero(title,
                      "I was born and raised in West Ashley and still live here. These are companies I have used myself.",
-                     [("Home", "/"), ("West Ashley", "/west-ashley/")])}
+                     [("Home", "/"), ("West Ashley", "/west-ashley/")], "Last updated December 29, 2026.")}
 
     <div class="page-wrap prose">{blocks}
 
