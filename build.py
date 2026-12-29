@@ -901,7 +901,7 @@ def build_west_ashley():
     <div class="page-wrap prose">{blocks}
 
       <h2>Before you hire</h2>
-      <p>This is my own experience, and yours may differ. It does not change any company's directory score. Google ratings shown here can change. Confirm licensing, insurance, and pricing with any company first.</p>
+      <p>Nobody paid me to write this, and none of the work was free. This is my own experience, and yours may differ. It does not change any company's directory score. Google ratings shown here can change. Confirm licensing, insurance, and pricing with any company first.</p>
       <p>Want to compare more options? See the <a href="/rankings/">rankings</a> or the <a href="/#directory">full directory</a>.</p>
     </div>
 
