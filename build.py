@@ -386,7 +386,7 @@ def footer_html():
         article_block = f'\n    <div class="footer-label">LATEST ARTICLES</div>\n    <div class="footer-links guides">{links}</div>'
     return f'''<footer>
     <div class="brand"><span class="brand-mark">CH</span><span>CHARLESTON <b>HOME SERVICES</b></span></div>
-    <div class="footer-links"><a href="/rankings/">Rankings</a><a href="/articles/">Articles</a><a href="/how-we-rank/">How we rank</a><a href="/about/">About</a><a href="/contact/">Contact</a></div>
+    <div class="footer-links"><a href="/rankings/">Rankings</a><a href="/west-ashley/">West Ashley</a><a href="/articles/">Articles</a><a href="/how-we-rank/">How we rank</a><a href="/about/">About</a><a href="/contact/">Contact</a></div>
     <div class="footer-label">TOP RANKINGS</div>
     <div class="footer-links guides">{guide_links}</div>{article_block}
     <p>Independent local business directory · Charleston, South Carolina · Contact: <a class="footer-phone" href="tel:{PHONE_TEL}">{PHONE_DISPLAY}</a></p>
@@ -579,7 +579,7 @@ def build_guide(g):
           f"average Google rating is {avg:.1f} stars, and together they have {total_reviews:,} Google reviews.")
     p3 = ""
     if both:
-        p3 = (f" {both} of these {'company also offers' if both == 1 else 'companies also offer'} "
+        p3 = (f" {both} of these {'companies also offers' if both == 1 else 'companies also offer'} "
               f"{other_service} services, so you may see {'it' if both == 1 else 'them'} on our "
               f"{other_service} rankings as well.")
 
@@ -877,6 +877,38 @@ def build_how_we_rank():
     write("/how-we-rank/", page(title, desc, "/how-we-rank/", body))
 
 
+def build_west_ashley():
+    title = "Plumbing and HVAC in West Ashley: Who I've Used"
+    desc = "A West Ashley native shares his own experiences with Blitch Plumbing, M&B Heating and Air, and Pardee Service Experts."
+    by_name = {b["company"]: b for b in data}
+    picks = [
+        ("Blitch Plumbing", "Blitch Plumbing", "Blitch Plumbing has done several jobs at my home, and they always do a good job."),
+        ("M&B Heating and Air", "M&B Heating and Air (Myatt and Bates)", "M&B worked on a rental home of mine and did all new ducting and a new air handler. Very professional."),
+        ("Service Experts Charleston", "Pardee (Service Experts Charleston)", "Pardee recently installed a new unit at my home, and the project was done in a day."),
+    ]
+    blocks = ""
+    for key, heading, story in picks:
+        b = by_name[key]
+        tel = re.sub(r"\D", "", b["telephone"])
+        blocks += f'''
+      <h2>{esc(heading)}</h2>
+      <p>{esc(story)}</p>
+      <p>{esc(b["serviceType"])} · {b["rating"]} stars from {b["reviewCount"]:,} Google reviews · <a href="tel:{tel}">{esc(b["telephone"])}</a> · <a href="{esc(b["website"])}" rel="noopener" target="_blank">Website</a></p>'''
+    body = f'''{hero(title,
+                     "I was born and raised in West Ashley and still live here. These are companies I have used myself.",
+                     [("Home", "/"), ("West Ashley", "/west-ashley/")])}
+
+    <div class="page-wrap prose">{blocks}
+
+      <h2>Before you hire</h2>
+      <p>This is my own experience, and yours may differ. It does not change any company's directory score. Google ratings shown here can change. Confirm licensing, insurance, and pricing with any company first.</p>
+      <p>Want to compare more options? See the <a href="/rankings/">rankings</a> or the <a href="/#directory">full directory</a>.</p>
+    </div>
+
+    {CONTACT_SECTION}'''
+    write("/west-ashley/", page(title, desc, "/west-ashley/", body))
+
+
 def build_about():
     title = "About " + SITE_NAME
     desc = trim(f"{SITE_NAME} is a Charleston directory built by a West Ashley native. Local plumbing and HVAC "
@@ -979,7 +1011,7 @@ def write_robots_and_sitemap():
         urls = ([(u, DATA_SNAPSHOT) for u in ["/", "/rankings/", "/articles/"]]
                 + [(g["path"], DATA_SNAPSHOT) for g in guides]
                 + [(a["path"], a["updated"].isoformat()) for a in ARTICLES]
-                + [(u, DATA_SNAPSHOT) for u in ["/how-we-rank/", "/about/", "/contact/"]])
+                + [(u, DATA_SNAPSHOT) for u in ["/west-ashley/", "/how-we-rank/", "/about/", "/contact/"]])
         entries = "".join(f"  <url><loc>{esc(SITE_URL + u)}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls)
         sitemap_path.write_text('<?xml version="1.0" encoding="UTF-8"?>\n'
                                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + entries + "</urlset>\n",
@@ -1014,6 +1046,7 @@ if __name__ == "__main__":
     build_rankings()
     build_how_we_rank()
     build_about()
+    build_west_ashley()
     build_contact()
     build_404()
     update_homepage()
