@@ -82,7 +82,7 @@ _raw = json.loads((ROOT / "businesses.json").read_text(encoding="utf-8"))
 _dates = sorted({b["googleAsOf"] for b in _raw if b.get("googleAsOf")})
 DATA_SNAPSHOT = DATA_SNAPSHOT or (_dates[-1] if _dates else "2026-12-07")
 SNAP = datetime.date.fromisoformat(DATA_SNAPSHOT)
-YEAR = SNAP.year
+YEAR = max(SNAP.year, datetime.date.today().year)   # titles roll over to the new year
 SNAP_LONG = f"{SNAP:%B} {SNAP.day}, {SNAP.year}"
 SNAP_MONTH = f"{SNAP:%B} {SNAP.year}"
 PCT_RATING = round(WEIGHT_RATING * 100)
@@ -129,6 +129,21 @@ def snapshot_phrase(items):
 
 def yelp_visible(b):
     return b.get("yelpRating") is not None and b.get("yelpMatch") == "confirmed"
+
+
+def real_address(b):
+    """The spreadsheet uses "Address not returned" for blanks. Never show that to visitors."""
+    a = b.get("address") or ""
+    return "" if re.search(r"not (returned|provided|listed)", a, re.I) else a
+
+
+def maps_url(b):
+    areas = b.get("areas") or ["Charleston"]
+    query = f"{b['company']} {real_address(b) or areas[0] + ', SC'}"
+    url = "https://www.google.com/maps/search/?api=1&query=" + urllib.parse.quote(query, safe="")
+    if b.get("placeId"):
+        url += "&query_place_id=" + urllib.parse.quote(b["placeId"], safe="")
+    return url
 
 
 def slugify(text):
@@ -505,8 +520,7 @@ def company_card(b, rank, above):
     website = b.get("website") or ""
     site_link = (f'<a href="{esc(website)}" target="_blank" rel="noopener noreferrer">Website ↗</a>'
                  if re.match(r"https?://", website, re.I) else "")
-    query = urllib.parse.quote(" ".join(filter(None, [b["company"], b.get("address")])), safe="")
-    maps = "https://www.google.com/maps/search/?api=1&amp;query=" + query
+    maps = esc(maps_url(b))
     call = f'<a href="tel:{esc(phone)}">Call {esc(b["telephone"])}</a>' if phone else ""
     yelp_chip = yelp_link = ""
     if yelp_visible(b):
@@ -518,7 +532,7 @@ def company_card(b, rank, above):
           <div class="rank">#{rank}</div>
           <div class="company-main">
             <h3>{esc(b["company"])}</h3>
-            <div class="meta">{esc(b.get("address") or "Address not listed")}</div>
+            <div class="meta">{esc(real_address(b) or "Listed for " + ", ".join(b.get("areas") or ["the Charleston area"]))}</div>
             <div class="chips"><span class="chip">{esc(b["serviceType"])}</span><span class="chip">{b["reviewCount"]:,} Google reviews</span>{yelp_chip}</div>
           </div>
           <div class="score-block">
@@ -980,6 +994,11 @@ def write_robots_and_sitemap():
 # Run
 # =====================================================================
 if __name__ == "__main__":
+    # Safety stop: never delete published articles when their source files are missing.
+    if not ARTICLES and (ROOT / "articles").is_dir():
+        raise SystemExit("Stopped: no articles found in content/articles, so building would delete your "
+                         "published articles. Put the content folder next to build.py and run again.")
+
     # Remove old ranking pages first so a page that no longer qualifies does not linger.
     for old in ROOT.glob("best-*"):
         if old.is_dir():

@@ -27,13 +27,25 @@ function areaMatches(areas, selected) {
   if (selected === "all") return true;
   return (areas || []).includes(selected);
 }
+// The spreadsheet uses "Address not returned" when there is no address. Never show that to visitors.
+function realAddress(b) {
+  return b.address && !/not (returned|provided|listed)/i.test(b.address) ? b.address : "";
+}
+function areaLine(b) {
+  return b.areas && b.areas.length ? `Listed for ${b.areas.join(", ")}` : "Charleston area";
+}
+function mapsUrl(b) {
+  const where = realAddress(b) || `${(b.areas && b.areas[0]) || "Charleston"}, SC`;
+  const id = b.placeId ? `&query_place_id=${encodeURIComponent(b.placeId)}` : "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${b.company} ${where}`)}${id}`;
+}
 function render() {
   const q = $("search").value.trim().toLowerCase();
   const service = $("service-filter").value;
   const area = $("area-filter").value;
   const sort = $("sort").value;
   let list = businesses.filter(b => {
-    const haystack = [b.company,b.serviceType,b.telephone,b.address,b.areaNote].join(" ").toLowerCase();
+    const haystack = [b.company,b.serviceType,b.telephone,realAddress(b),...(b.areas || [])].join(" ").toLowerCase();
     return (!q || haystack.includes(q)) &&
       (service === "all" || b.serviceType === service) &&
       areaMatches(b.areas, area);
@@ -50,7 +62,7 @@ function render() {
     const score = b.score == null ? null : b.score.toFixed(1);
     const phone = (b.telephone || "").replace(/[^\d+]/g, "");
     const website = b.website && /^https?:\/\//i.test(b.website) ? `<a href="${esc(b.website)}" target="_blank" rel="noopener noreferrer">Website ↗</a>` : "";
-    const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([b.company,b.address].filter(Boolean).join(" "))}`;
+    const maps = esc(mapsUrl(b));
     const yelpOk = b.yelpRating != null && b.yelpMatch === "confirmed";
     const yelpChip = yelpOk ? `<span class="chip">Yelp ${b.yelpRating.toFixed(1)} ★${b.yelpReviews != null ? ` (${b.yelpReviews.toLocaleString()})` : ""}</span>` : "";
     const yelpLink = yelpOk && b.yelpUrl && /^https?:\/\//i.test(b.yelpUrl) ? `<a href="${esc(b.yelpUrl)}" target="_blank" rel="noopener noreferrer">Yelp ↗</a>` : "";
@@ -58,7 +70,7 @@ function render() {
       <div class="rank" title="${score == null ? "Not ranked" : "Overall rank"}">${score == null ? "—" : `#${b.rank}`}</div>
       <div class="company-main">
         <h3>${esc(b.company)}</h3>
-        <div class="meta">${esc(b.address || "Address not provided")}<br>${esc(b.areaNote || "")}</div>
+        <div class="meta">${esc(realAddress(b) || areaLine(b))}</div>
         <div class="chips"><span class="chip">${esc(b.serviceType)}</span><span class="chip">${b.reviewCount == null ? "Review count unavailable" : `${b.reviewCount.toLocaleString()} Google reviews`}</span>${yelpChip}</div>
       </div>
       <div class="score-block">
